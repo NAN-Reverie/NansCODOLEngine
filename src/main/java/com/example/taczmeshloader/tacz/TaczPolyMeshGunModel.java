@@ -36,7 +36,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
      * （スコープ付きも含む。インベントリ画面などの GUI 表示中は除く）。
      * false で元の動作（メッシュ銃は常に AR を止める）に戻る。
      */
-    private static final boolean AR_TEST_ENABLED = true;
+    private static final boolean AR_TEST_ENABLED = false;
+
+    public static final String LEFTHAND_UPPER_NODE = "lefthand_upper";
+    public static final String LEFTHAND_FOREARM_NODE = "lefthand_forearm";
+    public static final String RIGHTHAND_UPPER_NODE = "righthand_upper";
+    public static final String RIGHTHAND_FOREARM_NODE = "righthand_forearm";
+    public static final String KILLCOUNTER_HOLO_NODE = "killcounter_holo";
+    public static final String KILLCOUNTER_LENS_NODE = "killcounter_lens";
 
     private PolyMeshModel polyMeshModel;
     private ResourceLocation cachedTexture = null;
@@ -53,6 +60,8 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
      * MAG_ADDITIONAL_NODE サブツリーに直接メッシュを持つ場合の判定に使う。
      */
     private boolean cachedHasAdditionalMagMesh = false;
+    private com.example.taczmeshloader.render.KillCounterRenderer killCounterRenderer = null;
+    private float[] defaultMuzzleFlashPivot = null;
 
     private static final org.apache.logging.log4j.Logger MESH_LOG =
             org.apache.logging.log4j.LogManager.getLogger("MeshyLoader");
@@ -85,6 +94,16 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             super.render(poseStack, stack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
             return;
         }
+        if (transformType != null && transformType.firstPerson()
+                && com.example.taczmeshloader.render.NceScopeHudOverlay.shouldHideFirstPersonGun()) {
+            return;
+        }
+
+        final ItemStack prevKcStack = com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_STACK.get();
+        final ItemDisplayContext prevKcCtx = com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_CONTEXT.get();
+        com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_STACK.set(stack);
+        com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_CONTEXT.set(transformType);
+        try {
 
         if (cachedTexture == null) {
             if (overrideTexture != null) {
@@ -117,6 +136,15 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 && !(bufferSource instanceof com.tacz.guns.client.renderer.scope.ScopeThermalRenderer.ThermalBuffers);
 
         Minecraft mc2 = Minecraft.getInstance();
+
+        final net.minecraft.client.player.LocalPlayer localPlayer = mc2.player;
+        final boolean isLocalThirdPerson = localPlayer != null
+                && (transformType == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                    || transformType == ItemDisplayContext.THIRD_PERSON_LEFT_HAND)
+                && (stack == localPlayer.getMainHandItem() || stack == localPlayer.getOffhandItem());
+        final boolean useLowPolyLod = !transformType.firstPerson() && !isLocalThirdPerson;
+        this.currentRenderFirstPerson = (transformType != null && transformType.firstPerson());
+        polyMeshModel.setUseLowPolyLod(useLowPolyLod);
 
         if (cachedHasAdditionalMagMesh) {
             polyMeshModel.setExcludeSubtree(GunModelConstant.MAG_ADDITIONAL_NODE);
@@ -151,7 +179,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         // AR 使用中は、メッシュを TacZ のキューブと同じレイヤーに入れて、ステンシル処理を TacZ に合わせる
         // （renderWithAccelerated / renderAccelerated を参照）。
         // AR_TEST_ENABLED を false にすると、元の動作（メッシュ銃は常に AR を止める）に戻る。
-        if (AR_TEST_ENABLED && !isGuiLike && alpha >= 1.0F
+        if (AR_TEST_ENABLED && !isGuiLike && alpha >= 1.0F && this.killCounterRenderer == null
                 && com.example.taczmeshloader.config.TmlClientConfig.currentArMode() != com.example.taczmeshloader.config.TmlClientConfig.ArMode.OFF
                 && com.tacz.guns.compat.ar.ARCompat.shouldAccelerate()) {
             renderWithAccelerated(poseStack, stack, transformType, renderType, light, overlay,
@@ -174,6 +202,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 com.example.taczmeshloader.compat.tso.TsoCompat.beginKeepGunStencil();
             }
             final boolean stencilKept;
+            applyExclusiveAttachmentVisibility(stack);
             try {
                 super.render(poseStack, stack, transformType, renderType, light, overlay, red, green, blue, alpha, bufferSource);
             } finally {
@@ -181,6 +210,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 stencilKept = requestKeepStencil
                         && com.example.taczmeshloader.compat.tso.TsoCompat.endKeepGunStencil();
             }
+            applyExclusiveAttachmentVisibility(stack);
 
             final ItemStack scopeItem = getCurrentAttachmentItem().get(com.tacz.guns.api.item.attachment.AttachmentType.SCOPE);
             final com.tacz.guns.api.item.IAttachment iAttachment = com.tacz.guns.api.item.IAttachment.getIAttachmentOrNull(scopeItem);
@@ -251,6 +281,19 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 com.tacz.guns.compat.ar.ARCompat.resetAcceleration();
             }
         }
+        } finally {
+            polyMeshModel.setUseLowPolyLod(false);
+            if (prevKcStack == null) {
+                com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_STACK.remove();
+            } else {
+                com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_STACK.set(prevKcStack);
+            }
+            if (prevKcCtx == null) {
+                com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_CONTEXT.remove();
+            } else {
+                com.example.taczmeshloader.render.KillCounterRenderer.CURRENT_CONTEXT.set(prevKcCtx);
+            }
+        }
     }
 
 
@@ -276,7 +319,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
 
     // 【TacZ 1.2.0 対応】TacZ から渡された描画先バッファ（MultiBufferSource）を使い、
     // 書き出しは MeshyBuffers にまとめた（IrisCompat.endBatch の引数の型が変わったため）。
-    private void renderPolyMeshWithStencil(PoseStack poseStack, MultiBufferSource bufferSource,
+    private boolean currentRenderFirstPerson = false;
+
+    public void renderPolyMeshWithStencil(PoseStack poseStack, MultiBufferSource bufferSource,
                                            ResourceLocation tex, int light, int overlay, boolean useVBO) {
         polyMeshModel.renderCutoutOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
         com.example.taczmeshloader.render.MeshyBuffers.flushCutout(bufferSource, tex);
@@ -287,6 +332,16 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 com.example.taczmeshloader.render.MeshyBuffers.endBatch(bufferSource, RenderType.entityTranslucentCull(tex));
             }
         }
+        if (polyMeshModel.hasAdditiveMeshes()) {
+            polyMeshModel.renderAdditiveOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+            com.example.taczmeshloader.render.MeshyBuffers.flushAdditive(bufferSource, tex);
+        }
+        if (polyMeshModel.hasOverlayMeshes()) {
+            polyMeshModel.renderOverlayOnly(poseStack, bufferSource, tex, light, overlay);
+            com.example.taczmeshloader.render.MeshyBuffers.flushAdditive(bufferSource, tex);
+        }
+        polyMeshModel.dispatchFxAnchors(poseStack, bufferSource, light, overlay, this.currentRenderFirstPerson);
+        renderKillCounterIfPresent(poseStack, bufferSource, light, overlay);
     }
 
     private void renderPolyMeshNormal(PoseStack poseStack, MultiBufferSource bufferSource,
@@ -297,6 +352,22 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
             com.example.taczmeshloader.render.MeshyBuffers.flushTranslucent(bufferSource, tex);
         }
+        if (polyMeshModel.hasAdditiveMeshes()) {
+            polyMeshModel.renderAdditiveOnly(poseStack, bufferSource, tex, light, overlay, useVBO);
+            com.example.taczmeshloader.render.MeshyBuffers.flushAdditive(bufferSource, tex);
+        }
+        if (polyMeshModel.hasOverlayMeshes()) {
+            polyMeshModel.renderOverlayOnly(poseStack, bufferSource, tex, light, overlay);
+            com.example.taczmeshloader.render.MeshyBuffers.flushAdditive(bufferSource, tex);
+        }
+        polyMeshModel.dispatchFxAnchors(poseStack, bufferSource, light, overlay, this.currentRenderFirstPerson);
+        renderKillCounterIfPresent(poseStack, bufferSource, light, overlay);
+    }
+
+    private void renderKillCounterIfPresent(PoseStack poseStack, MultiBufferSource bufferSource, int light, int overlay) {
+        if (killCounterRenderer == null || polyMeshModel == null) return;
+        polyMeshModel.withBonePose(KILLCOUNTER_HOLO_NODE, poseStack,
+                pose -> killCounterRenderer.renderAtPose(pose, bufferSource, light, overlay));
     }
 
     // =========================================================================
@@ -397,6 +468,14 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         if (polyMeshModel.hasTranslucentMeshes()) {
             polyMeshModel.renderTranslucentOnly(poseStack, bufferSource, arTexture, arLight, arOverlay, false);
         }
+        if (polyMeshModel.hasAdditiveMeshes()) {
+            polyMeshModel.renderAdditiveOnly(poseStack, bufferSource, arTexture, arLight, arOverlay, false);
+        }
+        if (polyMeshModel.hasOverlayMeshes()) {
+            polyMeshModel.renderOverlayOnly(poseStack, bufferSource, arTexture, arLight, arOverlay);
+        }
+        polyMeshModel.dispatchFxAnchors(poseStack, bufferSource, arLight, arOverlay, this.currentRenderFirstPerson);
+        renderKillCounterIfPresent(poseStack, bufferSource, arLight, arOverlay);
     }
 
     public void loadPolyMesh(ResourceLocation modelLocation) {
@@ -436,6 +515,7 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
 
                 this.cachedTexture = null;
                 this.cachedRootChildren = null;
+                this.defaultMuzzleFlashPivot = null;
 
                 com.example.taczmeshloader.render.ShaderStateTracker.register(this.polyMeshModel);
                 cachedHasMagMesh = this.polyMeshModel.hasMeshInSubtree(GunModelConstant.MAG_NORMAL_NODE);
@@ -448,6 +528,16 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
                 // poly_mesh が確定した今のタイミングで改めてフックを適用する。
                 if (cachedHasMagMesh || cachedHasAdditionalMagMesh) {
                     applyAdditionalMagazineMeshHook();
+                }
+
+                // Per-gun opt-in 2-segment elbow-jointed first-person arm hooks
+                applyJointedArmHooks();
+                applyAttachmentHideHooks();
+
+                com.tacz.guns.client.model.bedrock.ModelRendererWrapper mfWrapper = modelMap.get("muzzle_flash");
+                if (mfWrapper != null && mfWrapper.getModelRenderer() != null) {
+                    BedrockPart mfPart = mfWrapper.getModelRenderer();
+                    this.defaultMuzzleFlashPivot = new float[]{mfPart.x, mfPart.y, mfPart.z};
                 }
 
                 MESH_LOG.info("[MeshyLoader] Loaded poly_mesh from: {}", modelLocation);
@@ -515,6 +605,78 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
     }
 
     /** additional_magazine 用の poly_mesh 描画（旧ラムダ内の処理をそのまま移動）。 */
+    private void applyJointedArmHooks() {
+        boolean hasLeftJointed = modelMap.containsKey(LEFTHAND_UPPER_NODE) && modelMap.containsKey(LEFTHAND_FOREARM_NODE);
+        boolean hasRightJointed = modelMap.containsKey(RIGHTHAND_UPPER_NODE) && modelMap.containsKey(RIGHTHAND_FOREARM_NODE);
+
+        if (hasLeftJointed) {
+            super.setFunctionalRenderer(LEFTHAND_UPPER_NODE, bp -> new com.example.taczmeshloader.render.JointedArmRenderer(
+                    this, bp, net.minecraft.world.entity.HumanoidArm.LEFT,
+                    com.example.taczmeshloader.render.JointedArmRenderer.Segment.UPPER));
+            super.setFunctionalRenderer(LEFTHAND_FOREARM_NODE, bp -> new com.example.taczmeshloader.render.JointedArmRenderer(
+                    this, bp, net.minecraft.world.entity.HumanoidArm.LEFT,
+                    com.example.taczmeshloader.render.JointedArmRenderer.Segment.FOREARM));
+            wrapFallbackHandNode(GunModelConstant.LEFTHAND_POS_NODE);
+        }
+        if (hasRightJointed) {
+            super.setFunctionalRenderer(RIGHTHAND_UPPER_NODE, bp -> new com.example.taczmeshloader.render.JointedArmRenderer(
+                    this, bp, net.minecraft.world.entity.HumanoidArm.RIGHT,
+                    com.example.taczmeshloader.render.JointedArmRenderer.Segment.UPPER));
+            super.setFunctionalRenderer(RIGHTHAND_FOREARM_NODE, bp -> new com.example.taczmeshloader.render.JointedArmRenderer(
+                    this, bp, net.minecraft.world.entity.HumanoidArm.RIGHT,
+                    com.example.taczmeshloader.render.JointedArmRenderer.Segment.FOREARM));
+            wrapFallbackHandNode(GunModelConstant.RIGHTHAND_POS_NODE);
+        }
+        if (hasLeftJointed || hasRightJointed) {
+            MESH_LOG.info("[MeshyLoader] Enabled 2-segment jointed arms (left={}, right={})", hasLeftJointed, hasRightJointed);
+        }
+        if (modelMap.containsKey(KILLCOUNTER_HOLO_NODE)) {
+            com.tacz.guns.client.model.bedrock.ModelRendererWrapper holoWrapper = modelMap.get(KILLCOUNTER_HOLO_NODE);
+            com.tacz.guns.client.model.bedrock.BedrockPart holoPart = holoWrapper != null ? holoWrapper.getModelRenderer() : null;
+            com.tacz.guns.client.model.bedrock.ModelRendererWrapper lensWrapper = modelMap.get(KILLCOUNTER_LENS_NODE);
+            com.tacz.guns.client.model.bedrock.BedrockPart lensPart = lensWrapper != null ? lensWrapper.getModelRenderer() : null;
+            this.killCounterRenderer = new com.example.taczmeshloader.render.KillCounterRenderer(holoPart, lensPart);
+            MESH_LOG.info("[MeshyLoader] Enabled post-mesh holographic Kill Counter renderer on '{}' (lens={})", KILLCOUNTER_HOLO_NODE, lensPart != null);
+        } else {
+            this.killCounterRenderer = null;
+        }
+    }
+
+    private void wrapFallbackHandNode(String nodeName) {
+        com.tacz.guns.client.model.bedrock.ModelRendererWrapper wrapper = modelMap.get(nodeName);
+        if (wrapper == null) return;
+        com.tacz.guns.client.model.bedrock.BedrockPart part = wrapper.getModelRenderer();
+        if (!(part instanceof com.tacz.guns.client.model.FunctionalBedrockPart functionalPart)) return;
+
+        java.util.function.Function<com.tacz.guns.client.model.bedrock.BedrockPart, IFunctionalRenderer> existing =
+                functionalPart.functionalRenderer;
+        if (existing == null) return;
+
+        functionalPart.functionalRenderer = (bp) -> {
+            IFunctionalRenderer orig = existing.apply(bp);
+            return new IFunctionalRenderer() {
+                @Override
+                public void render(PoseStack poseStack, com.mojang.blaze3d.vertex.VertexConsumer vertexBuffer,
+                                   ItemDisplayContext transformType, int light, int overlay) {
+                    if (orig != null && !com.example.taczmeshloader.render.JointedArmRenderer.shouldUseJointedArms(
+                            Minecraft.getInstance().player)) {
+                        orig.render(poseStack, vertexBuffer, transformType, light, overlay);
+                    }
+                }
+
+                @Override
+                public void render(PoseStack poseStack, com.mojang.blaze3d.vertex.VertexConsumer vertexBuffer,
+                                   ItemDisplayContext transformType, int light, int overlay,
+                                   MultiBufferSource bufferSource) {
+                    if (orig != null && !com.example.taczmeshloader.render.JointedArmRenderer.shouldUseJointedArms(
+                            Minecraft.getInstance().player)) {
+                        orig.render(poseStack, vertexBuffer, transformType, light, overlay, bufferSource);
+                    }
+                }
+            };
+        };
+    }
+
     private void renderMagazineMesh(com.tacz.guns.client.model.bedrock.BedrockPart bp, PoseStack poseStack,
                                     com.mojang.blaze3d.vertex.VertexConsumer vertexBuffer, int light, int overlay) {
 
@@ -606,6 +768,10 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
      */
     public boolean hasMeshData() { return polyMeshModel != null && polyMeshModel.hasAnyMesh(); }
 
+    public boolean sampleAkimboArmOverlay(String boneName, float[] out6) {
+        return polyMeshModel != null && polyMeshModel.sampleAkimboArmOverlay(boneName, out6);
+    }
+
     /** LODモデル用テクスチャを固定する。checkLod介入時に呼ぶ。 */
     public void setOverrideTexture(ResourceLocation texture) {
         this.overrideTexture = texture;
@@ -661,6 +827,83 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         public ObjectAnimationChannel.ChannelType getType() { return delegate.getType(); }
     }
 
+    private void applyAttachmentHideHooks() {
+        for (com.tacz.guns.api.item.attachment.AttachmentType type : com.tacz.guns.api.item.attachment.AttachmentType.values()) {
+            if (type == com.tacz.guns.api.item.attachment.AttachmentType.NONE
+                    || type == com.tacz.guns.api.item.attachment.AttachmentType.SCOPE) {
+                continue;
+            }
+            String posNode = type.name().toLowerCase(java.util.Locale.ROOT) + "_pos";
+            com.tacz.guns.client.model.bedrock.ModelRendererWrapper wrapper = modelMap.get(posNode);
+            if (wrapper == null) {
+                continue;
+            }
+            com.tacz.guns.client.model.bedrock.BedrockPart part = wrapper.getModelRenderer();
+            if (!(part instanceof com.tacz.guns.client.model.FunctionalBedrockPart functionalPart)) {
+                continue;
+            }
+            functionalPart.functionalRenderer = (bp) -> new IFunctionalRenderer() {
+                @Override
+                public void render(PoseStack poseStack, com.mojang.blaze3d.vertex.VertexConsumer vertexBuffer,
+                                   ItemDisplayContext transformType, int light, int overlay) {
+                    // Hide non-exclusive generic 3D attachment models on NCE mesh guns
+                }
+
+                @Override
+                public void render(PoseStack poseStack, com.mojang.blaze3d.vertex.VertexConsumer vertexBuffer,
+                                   ItemDisplayContext transformType, int light, int overlay,
+                                   MultiBufferSource bufferSource) {
+                    // Hide non-exclusive generic 3D attachment models on NCE mesh guns
+                }
+            };
+        }
+    }
+
+    private void applyExclusiveAttachmentVisibility(ItemStack stack) {
+        if (stack == null || stack.isEmpty() || !(stack.getItem() instanceof com.tacz.guns.api.item.IGun iGun)) {
+            return;
+        }
+        for (com.tacz.guns.api.item.attachment.AttachmentType type : com.tacz.guns.api.item.attachment.AttachmentType.values()) {
+            if (type == com.tacz.guns.api.item.attachment.AttachmentType.NONE) {
+                continue;
+            }
+            String prefix = type.name().toLowerCase(java.util.Locale.ROOT);
+            com.tacz.guns.client.model.bedrock.ModelRendererWrapper exWrapper = modelMap.get(prefix + "_exclusive");
+            if (exWrapper == null) {
+                continue;
+            }
+            ResourceLocation attId = iGun.getAttachmentId(stack, type);
+            boolean hasAtt = attId != null && !com.tacz.guns.api.DefaultAssets.isEmptyAttachmentId(attId);
+            exWrapper.getModelRenderer().visible = hasAtt;
+
+            com.tacz.guns.client.model.bedrock.ModelRendererWrapper defWrapper = modelMap.get(prefix + "_default");
+            if (defWrapper != null) {
+                defWrapper.getModelRenderer().visible = !hasAtt;
+            }
+            com.tacz.guns.client.model.bedrock.ModelRendererWrapper posWrapper = modelMap.get(prefix + "_pos");
+            if (posWrapper != null) {
+                posWrapper.getModelRenderer().visible = !hasAtt;
+            }
+            if (type == com.tacz.guns.api.item.attachment.AttachmentType.MUZZLE && defaultMuzzleFlashPivot != null) {
+                com.tacz.guns.client.model.bedrock.ModelRendererWrapper mfW = modelMap.get("muzzle_flash");
+                com.tacz.guns.client.model.bedrock.ModelRendererWrapper mfExW = modelMap.get("muzzle_flash_exclusive");
+                if (mfW != null && mfW.getModelRenderer() != null) {
+                    BedrockPart mfPart = mfW.getModelRenderer();
+                    if (hasAtt && mfExW != null && mfExW.getModelRenderer() != null) {
+                        BedrockPart exPart = mfExW.getModelRenderer();
+                        mfPart.x = exPart.x;
+                        mfPart.y = exPart.y;
+                        mfPart.z = exPart.z;
+                    } else {
+                        mfPart.x = defaultMuzzleFlashPivot[0];
+                        mfPart.y = defaultMuzzleFlashPivot[1];
+                        mfPart.z = defaultMuzzleFlashPivot[2];
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * BedrockPart（TacZ ボーン）を {@link IPolyMeshBone} に適合させるアダプタ。
      */
@@ -675,9 +918,9 @@ public class TaczPolyMeshGunModel extends com.tacz.guns.client.model.BedrockGunM
         @Override public float getRotX()         { return part.xRot; }
         @Override public float getRotY()         { return part.yRot; }
         @Override public float getRotZ()         { return part.zRot; }
-        @Override public float getScaleX()       { return part.xScale == 0 ? 1f : part.xScale; }
-        @Override public float getScaleY()       { return part.yScale == 0 ? 1f : part.yScale; }
-        @Override public float getScaleZ()       { return part.zScale == 0 ? 1f : part.zScale; }
+        @Override public float getScaleX()       { return part.xScale; }
+        @Override public float getScaleY()       { return part.yScale; }
+        @Override public float getScaleZ()       { return part.zScale; }
         @Override public boolean isVisible()     { return part.visible; }
         @Override public boolean isIlluminated() { return part.illuminated; }
         @Override

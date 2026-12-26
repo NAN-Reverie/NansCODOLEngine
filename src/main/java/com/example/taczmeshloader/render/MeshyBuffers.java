@@ -53,4 +53,14 @@ public final class MeshyBuffers {
             endBatch(buffer, RenderType.entityTranslucentCull(texture));
         }
     }
+
+    /** CODOL 加法发光（Additive）メッシュの書き出し。 */
+    public static void flushAdditive(MultiBufferSource buffer, ResourceLocation texture) {
+        if (!IrisCompat.endBatch(buffer)) {
+            endBatch(buffer, MeshyRenderTypes.additiveGlow(texture));
+            endBatch(buffer, MeshyRenderTypes.softFresnelAdditive(texture));
+            endBatch(buffer, MeshyRenderTypes.holoSight(texture));
+            endBatch(buffer, MeshyRenderTypes.teslaArc());
+        }
+    }
 }

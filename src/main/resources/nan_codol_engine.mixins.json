@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "com.example.taczmeshloader.mixin",
   "compatibilityLevel": "JAVA_17",
-  "refmap": "taczmeshloader.refmap.json",
+  "refmap": "nan_codol_engine.refmap.json",
   "client": [
     "ClientAmmoIndexMixin",
     "ClientAttachmentIndexMixin",

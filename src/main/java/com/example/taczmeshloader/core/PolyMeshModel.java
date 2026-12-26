@@ -21,7 +21,20 @@ public class PolyMeshModel {
     private final Map<String, List<PolyMesh>> meshMap = new HashMap<>();
     private final Set<String> translucentBones = new HashSet<>();
     private final boolean hasTranslucent;
+    private final Set<String> additiveBones = new HashSet<>();
+    private final boolean hasAdditive;
+    private final Set<String> softAdditiveBones = new HashSet<>();
+    private final boolean hasSoftAdditive;
+    private final Set<String> holoSightBones = new HashSet<>();
+    private final boolean hasHoloSight;
+    private final Set<String> overlayBones = new HashSet<>();
+    private final boolean hasOverlay;
+    private final Set<String> fxAnchorBones = new HashSet<>();
+    private final Set<String> fxAncestorBones = new HashSet<>();
     private final Set<String> meshAncestorBones = new HashSet<>();
+    private final Map<String, float[][]> akimboReloadL = new HashMap<>();
+    private final Map<String, float[][]> akimboReloadR = new HashMap<>();
+    private final Map<String, float[][]> transformInTracks = new HashMap<>();
 
     /**
      * 「このライト値については既に meshMap の全ボーンをアップロード済み」を
@@ -64,15 +77,46 @@ public class PolyMeshModel {
     public PolyMeshModel(IPolyMeshBone root, JsonObject rawJson) {
         this.root = root;
         parsePolyMeshes(rawJson);
+        parseAkimboReloadTrack(rawJson, "nce_akimbo_reload_l", akimboReloadL);
+        parseAkimboReloadTrack(rawJson, "nce_akimbo_reload_r", akimboReloadR);
+        parseAkimboReloadTrack(rawJson, "nce_transform_in", transformInTracks);
         for (String name : meshMap.keySet()) {
-            if (name.toLowerCase().contains("translucent")) translucentBones.add(name);
+            String lowerName = name.toLowerCase(Locale.ROOT);
+            if (lowerName.contains("ironsight_glow")) {
+                holoSightBones.add(name);
+                continue;
+            }
+            if (lowerName.contains("translucent")) translucentBones.add(name);
+            boolean isAdd = name.toLowerCase().contains("additive");
+            boolean isSoftAdd = false;
+            for (PolyMesh pm : meshMap.get(name)) {
+                if (pm.isAdditiveMode()) isAdd = true;
+                if (pm.isFresnelFade()) isSoftAdd = true;
+            }
+            if (isSoftAdd) {
+                softAdditiveBones.add(name);
+            } else if (isAdd) {
+                additiveBones.add(name);
+            }
+            for (PolyMesh pm : meshMap.get(name)) {
+                if (pm.hasOverlayLayer()) { overlayBones.add(name); break; }
+            }
         }
         this.hasTranslucent = !translucentBones.isEmpty();
+        this.hasAdditive = !additiveBones.isEmpty();
+        this.hasSoftAdditive = !softAdditiveBones.isEmpty();
+        this.hasHoloSight = !holoSightBones.isEmpty();
+        this.hasOverlay = !overlayBones.isEmpty();
         buildMeshAncestors(this.root, new ArrayDeque<>());
         buildIlluminatedBones(this.root, false);
+        buildFxAncestors(this.root, new ArrayDeque<>());
     }
 
     public boolean hasTranslucentMeshes() { return hasTranslucent; }
+
+    public boolean hasAdditiveMeshes() { return hasAdditive || hasSoftAdditive || hasHoloSight; }
+
+    public boolean hasOverlayMeshes() { return hasOverlay; }
 
     /**
      * メッシュ（poly_mesh）が 1 つでも読み込まれていれば true。
@@ -87,6 +131,18 @@ public class PolyMeshModel {
         boolean has = meshMap.containsKey(name);
         for (IPolyMeshBone child : bone.getChildren()) if (buildMeshAncestors(child, path)) has = true;
         if (has) meshAncestorBones.addAll(path);
+        path.removeLast();
+        return has;
+    }
+
+    private boolean buildFxAncestors(IPolyMeshBone bone, Deque<String> path) {
+        String name = bone.getName();
+        path.addLast(name);
+        boolean isFx = name != null && name.toLowerCase(Locale.ROOT).endsWith("_fx");
+        if (isFx) fxAnchorBones.add(name);
+        boolean has = isFx;
+        for (IPolyMeshBone child : bone.getChildren()) if (buildFxAncestors(child, path)) has = true;
+        if (has) fxAncestorBones.addAll(path);
         path.removeLast();
         return has;
     }
@@ -141,8 +197,22 @@ public class PolyMeshModel {
         if (hasTranslucent) renderTranslucentOnly(ps, buf, tex, light, overlay, useVBO);
     }
 
+    private boolean useLowPolyLod = false;
+    private ResourceLocation lastRenderedTexture = null;
+    private final com.example.taczmeshloader.animation.SocketPoseProvider socketPoseProvider =
+            new com.example.taczmeshloader.animation.SocketPoseProvider();
+
+    public com.example.taczmeshloader.animation.SocketPoseProvider getSocketPoseProvider() {
+        return socketPoseProvider;
+    }
+
+    public void setUseLowPolyLod(boolean lod) {
+        this.useLowPolyLod = lod;
+    }
+
     public void renderCutoutOnly(PoseStack ps, MultiBufferSource buf,
                                  ResourceLocation tex, int light, int overlay, boolean useVBO) {
+        if (tex != null) this.lastRenderedTexture = tex;
         // 設定でメッシュの影を切っている場合、シェーダーの影の描画では何もしない
         if (com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) return;
         if (useVBO && (FORCE_CONSUMER_PATH || shaderPackForbidsVbo())) useVBO = false;
@@ -150,15 +220,98 @@ public class PolyMeshModel {
             renderVBO(ps, tex, light, false);
         } else {
             if (useVBO) ensureAllUploaded(light);
-            VertexConsumer vc = buf.getBuffer(RenderType.entityCutoutNoCull(tex));
-            // 【AR 対応】不透明部分の通常描画のときだけ、AR 経由の描画を許可する（設定が MESH のときだけ）
-            arAllowedThisPass = com.example.taczmeshloader.config.TmlClientConfig.currentArMode() == com.example.taczmeshloader.config.TmlClientConfig.ArMode.MESH;
+            RenderType baseCutout = RenderType.entityCutoutNoCull(tex);
+            RenderType activeCutout = com.example.taczmeshloader.render.light.NceLightRenderType.resolveCutout(tex, baseCutout);
+            VertexConsumer vc = buf.getBuffer(activeCutout);
+            arAllowedThisPass = false;
+            PolyMesh.setRenderLowPolyLod(this.useLowPolyLod);
             try {
                 renderBonesConsumer(root, ps, vc, light, overlay, 1f,1f,1f,1f, false);
             } finally {
+                PolyMesh.setRenderLowPolyLod(false);
                 arAllowedThisPass = false;
             }
         }
+    }
+
+    public void dispatchFxAnchors(PoseStack ps, MultiBufferSource buf, int light, int overlay) {
+        dispatchFxAnchors(ps, buf, light, overlay, true);
+    }
+
+    public void dispatchFxAnchors(PoseStack ps, MultiBufferSource buf, int light, int overlay, boolean firstPerson) {
+        if (!fxAnchorBones.isEmpty() && com.example.taczmeshloader.api.TmlFxAnchorRegistry.hasListeners()) {
+            dispatchFxRecursive(root, ps, buf, light, overlay);
+        }
+        com.example.taczmeshloader.render.vfx.NceWeaponFxEngine.renderForModel(
+                this, this.lastRenderedTexture, ps, buf, light, overlay, firstPerson);
+    }
+
+    public void captureSocketPoses(PoseStack ps, java.util.Set<String> boneNames) {
+        if (boneNames == null || boneNames.isEmpty()) return;
+        socketPoseProvider.registerCaptureBones("nce_weapon_fx", boneNames);
+        socketPoseProvider.beginFrame();
+        captureSocketPosesRecursive(root, ps, boneNames);
+    }
+
+    private void captureSocketPosesRecursive(IPolyMeshBone bone, PoseStack ps, java.util.Set<String> targets) {
+        if (!bone.isVisible() || isScaleHidden(bone)) return;
+        ps.pushPose();
+        bone.applyTransform(ps);
+        String name = bone.getName();
+        if (targets.contains(name)) {
+            socketPoseProvider.captureBone(name, ps.last().pose());
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            captureSocketPosesRecursive(child, ps, targets);
+        }
+        ps.popPose();
+    }
+
+    public boolean withBonePose(String boneName, PoseStack ps, java.util.function.Consumer<PoseStack.Pose> action) {
+        if (boneName == null || action == null) return false;
+        return withBonePoseRecursive(root, boneName, ps, action);
+    }
+
+    private boolean withBonePoseRecursive(IPolyMeshBone bone, String targetName, PoseStack ps,
+                                          java.util.function.Consumer<PoseStack.Pose> action) {
+        if (!bone.isVisible() || isScaleHidden(bone)) return false;
+        ps.pushPose();
+        bone.applyTransform(ps);
+        boolean found = false;
+        if (targetName.equals(bone.getName())) {
+            action.accept(ps.last());
+            found = true;
+        } else {
+            for (IPolyMeshBone child : bone.getChildren()) {
+                if (withBonePoseRecursive(child, targetName, ps, action)) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        ps.popPose();
+        return found;
+    }
+
+    private static boolean isScaleHidden(IPolyMeshBone bone) {
+        return Math.abs(bone.getScaleX()) < 1.0e-4f
+                || Math.abs(bone.getScaleY()) < 1.0e-4f
+                || Math.abs(bone.getScaleZ()) < 1.0e-4f;
+    }
+
+    private void dispatchFxRecursive(IPolyMeshBone bone, PoseStack ps, MultiBufferSource buf, int light, int overlay) {
+        if (!bone.isVisible() || isScaleHidden(bone)) return;
+        String name = bone.getName();
+        if (!fxAncestorBones.contains(name)) return;
+        ps.pushPose();
+        bone.applyTransform(ps);
+        if (fxAnchorBones.contains(name)) {
+            com.example.taczmeshloader.api.TmlFxAnchorRegistry.dispatch(name, ps.last(), buf, light, overlay);
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            dispatchFxRecursive(child, ps, buf, light, overlay);
+        }
+        ps.popPose();
     }
 
     public void renderTranslucentOnly(PoseStack ps, MultiBufferSource buf,
@@ -171,8 +324,105 @@ public class PolyMeshModel {
         } else {
             if (useVBO) ensureAllUploaded(light);
             VertexConsumer vc = buf.getBuffer(TRANSLUCENT_CULL.apply(tex));
-            renderBonesConsumer(root, ps, vc, light, overlay, 1f,1f,1f,1f, true);
+            PolyMesh.setRenderLowPolyLod(this.useLowPolyLod);
+            try {
+                renderBonesConsumer(root, ps, vc, light, overlay, 1f,1f,1f,1f, true);
+            } finally {
+                PolyMesh.setRenderLowPolyLod(false);
+            }
         }
+    }
+
+    public void renderAdditiveOnly(PoseStack ps, MultiBufferSource buf,
+                                   ResourceLocation tex, int light, int overlay, boolean useVBO) {
+        if (!hasAdditive && !hasSoftAdditive && !hasHoloSight) return;
+        if (com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) return;
+        PolyMesh.setRenderLowPolyLod(this.useLowPolyLod);
+        try {
+            if (hasAdditive) {
+                VertexConsumer vc = buf.getBuffer(com.example.taczmeshloader.render.MeshyRenderTypes.additiveGlow(tex));
+                renderBonesAdditiveConsumer(root, ps, vc, 15728880, overlay, additiveBones);
+            }
+            if (hasSoftAdditive) {
+                VertexConsumer svc = buf.getBuffer(com.example.taczmeshloader.render.MeshyRenderTypes.softFresnelAdditive(tex));
+                renderBonesAdditiveConsumer(root, ps, svc, 15728880, overlay, softAdditiveBones);
+            }
+            if (hasHoloSight) {
+                VertexConsumer hvc = buf.getBuffer(com.example.taczmeshloader.render.MeshyRenderTypes.holoSight(tex));
+                renderBonesAdditiveConsumer(root, ps, hvc, 15728880, overlay, holoSightBones);
+            }
+        } finally {
+            PolyMesh.setRenderLowPolyLod(false);
+        }
+    }
+
+    public void renderOverlayOnly(PoseStack ps, MultiBufferSource buf,
+                                  ResourceLocation tex, int light, int overlay) {
+        if (!hasOverlay) return;
+        if (com.example.taczmeshloader.config.TmlClientConfig.skipMeshInThisShadowPass()) return;
+        VertexConsumer vc = buf.getBuffer(com.example.taczmeshloader.render.MeshyRenderTypes.additiveGlow(tex));
+        PolyMesh.setRenderLowPolyLod(this.useLowPolyLod);
+        try {
+            renderBonesOverlayConsumer(root, ps, vc, 15728880, overlay);
+        } finally {
+            PolyMesh.setRenderLowPolyLod(false);
+        }
+    }
+
+    private void renderBonesOverlayConsumer(IPolyMeshBone bone, PoseStack ps, VertexConsumer buf,
+                                            int fullLight, int overlay) {
+        if (!bone.isVisible() || isScaleHidden(bone)) return;
+        if (!meshAncestorBones.contains(bone.getName())) return;
+        if (!excludedBones.isEmpty() && excludedBones.contains(bone.getName())) return;
+        if (ocularBonesHidden && ocularBones.contains(bone.getName())) return;
+        if (ocularRingBonesHidden && ocularRingBones.contains(bone.getName())) return;
+        if (divisionBones.contains(bone.getName())) return;
+
+        ps.pushPose();
+        bone.applyTransform(ps);
+
+        if (overlayBones.contains(bone.getName())) {
+            List<PolyMesh> meshes = meshMap.get(bone.getName());
+            if (meshes != null) {
+                for (PolyMesh mesh : meshes) {
+                    if (mesh.hasOverlayLayer()) {
+                        mesh.compileOverlayConsumer(ps.last(), buf, fullLight, overlay);
+                    }
+                }
+            }
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            renderBonesOverlayConsumer(child, ps, buf, fullLight, overlay);
+        }
+
+        ps.popPose();
+    }
+
+    private void renderBonesAdditiveConsumer(IPolyMeshBone bone, PoseStack ps, VertexConsumer buf,
+                                             int fullLight, int overlay, Set<String> targetBones) {
+        if (!bone.isVisible() || isScaleHidden(bone)) return;
+        if (!meshAncestorBones.contains(bone.getName())) return;
+        if (!excludedBones.isEmpty() && excludedBones.contains(bone.getName())) return;
+        if (ocularBonesHidden && ocularBones.contains(bone.getName())) return;
+        if (ocularRingBonesHidden && ocularRingBones.contains(bone.getName())) return;
+        if (divisionBones.contains(bone.getName())) return;
+
+        ps.pushPose();
+        bone.applyTransform(ps);
+
+        if (targetBones.contains(bone.getName())) {
+            List<PolyMesh> meshes = meshMap.get(bone.getName());
+            if (meshes != null) {
+                for (PolyMesh mesh : meshes) {
+                    mesh.compileConsumer(ps.last(), buf, fullLight, overlay, 1f, 1f, 1f, 1f);
+                }
+            }
+        }
+        for (IPolyMeshBone child : bone.getChildren()) {
+            renderBonesAdditiveConsumer(child, ps, buf, fullLight, overlay, targetBones);
+        }
+
+        ps.popPose();
     }
 
     /**
@@ -280,7 +530,7 @@ public class PolyMeshModel {
     }
 
     private void renderBonesVBO(IPolyMeshBone bone, PoseStack ps, int light, boolean translucentPass) {
-        if (!bone.isVisible()) return;
+        if (!bone.isVisible() || isScaleHidden(bone)) return;
         if (!meshAncestorBones.contains(bone.getName())) return;
         if (!excludedBones.isEmpty() && excludedBones.contains(bone.getName())) return;
         if (ocularBonesHidden && ocularBones.contains(bone.getName())) return;
@@ -289,9 +539,10 @@ public class PolyMeshModel {
 
         ps.pushPose();
         bone.applyTransform(ps);
+        applyAkimboOverlays(bone.getName(), ps);
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass) {
+        if (!additiveBones.contains(bone.getName()) && !softAdditiveBones.contains(bone.getName()) && !holoSightBones.contains(bone.getName()) && isTranslucent == translucentPass) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
@@ -323,7 +574,7 @@ public class PolyMeshModel {
     private void renderBonesConsumer(IPolyMeshBone bone, PoseStack ps, VertexConsumer buf,
                                      int light, int overlay, float r, float g, float b, float a,
                                      boolean translucentPass) {
-        if (!bone.isVisible()) return;
+        if (!bone.isVisible() || isScaleHidden(bone)) return;
         if (!meshAncestorBones.contains(bone.getName())) return;
         if (!excludedBones.isEmpty() && excludedBones.contains(bone.getName())) return;
         if (ocularBonesHidden && ocularBones.contains(bone.getName())) return;
@@ -332,9 +583,10 @@ public class PolyMeshModel {
 
         ps.pushPose();
         bone.applyTransform(ps);
+        applyAkimboOverlays(bone.getName(), ps);
 
         boolean isTranslucent = translucentBones.contains(bone.getName());
-        if (isTranslucent == translucentPass) {
+        if (!additiveBones.contains(bone.getName()) && !softAdditiveBones.contains(bone.getName()) && !holoSightBones.contains(bone.getName()) && isTranslucent == translucentPass) {
             List<PolyMesh> meshes = meshMap.get(bone.getName());
             if (meshes != null) {
                 int actualLight = (bone.isIlluminated() || illuminatedBones.contains(bone.getName())) ? 15728880 : light;
@@ -353,6 +605,214 @@ public class PolyMeshModel {
         }
 
         ps.popPose();
+    }
+
+    private static void parseAkimboReloadTrack(JsonObject rawJson, String key, Map<String, float[][]> out) {
+        if (rawJson == null || !rawJson.has(key) || !rawJson.get(key).isJsonObject()) return;
+        JsonObject obj = rawJson.getAsJsonObject(key);
+        for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+            if (!entry.getValue().isJsonArray()) continue;
+            JsonArray arr = entry.getValue().getAsJsonArray();
+            if (arr.isEmpty()) continue;
+            float[][] samples = new float[arr.size()][7];
+            for (int i = 0; i < arr.size(); i++) {
+                JsonArray row = arr.get(i).getAsJsonArray();
+                for (int j = 0; j < 7 && j < row.size(); j++) {
+                    samples[i][j] = row.get(j).getAsFloat();
+                }
+            }
+            out.put(entry.getKey(), samples);
+        }
+    }
+
+    private static void interpolateSampledTrack(float[][] samples, float p, float[] out6) {
+        if (samples.length == 1 || p <= samples[0][0]) {
+            float[] s = samples[0];
+            System.arraycopy(s, 1, out6, 0, 6);
+        } else if (p >= samples[samples.length - 1][0]) {
+            float[] s = samples[samples.length - 1];
+            System.arraycopy(s, 1, out6, 0, 6);
+        } else {
+            int idx = 0;
+            for (int i = 0; i < samples.length - 1; i++) {
+                if (p >= samples[i][0] && p <= samples[i + 1][0]) {
+                    idx = i;
+                    break;
+                }
+            }
+            float[] a = samples[idx];
+            float[] b = samples[idx + 1];
+            float span = Math.max(1.0e-5f, b[0] - a[0]);
+            float t = Math.max(0.0f, Math.min(1.0f, (p - a[0]) / span));
+            for (int i = 0; i < 6; i++) {
+                out6[i] = a[i + 1] + (b[i + 1] - a[i + 1]) * t;
+            }
+        }
+    }
+
+    public boolean sampleAkimboArmOverlay(String boneName, float[] out6) {
+        if (boneName == null || out6 == null || out6.length < 6) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (boneName.startsWith("lefthand_")) {
+            long start = com.example.taczmeshloader.api.TmlDynamicState.lastAkimboLeftReloadStartMs;
+            long dur = com.example.taczmeshloader.api.TmlDynamicState.akimboLeftReloadDurationMs;
+            if (start > 0L && dur > 0L) {
+                long rdt = now - start;
+                if (rdt >= 0L && rdt < dur) {
+                    float[][] tr = akimboReloadL.get(boneName);
+                    if (tr != null && tr.length > 0) {
+                        interpolateSampledTrack(tr, rdt / (float) dur, out6);
+                        return true;
+                    }
+                }
+            }
+        } else if (boneName.startsWith("righthand_")) {
+            long start = com.example.taczmeshloader.api.TmlDynamicState.lastAkimboRightReloadStartMs;
+            long dur = com.example.taczmeshloader.api.TmlDynamicState.akimboRightReloadDurationMs;
+            if (start > 0L && dur > 0L) {
+                long rdt = now - start;
+                if (rdt >= 0L && rdt < dur) {
+                    float[][] tr = akimboReloadR.get(boneName);
+                    if (tr != null && tr.length > 0) {
+                        interpolateSampledTrack(tr, rdt / (float) dur, out6);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void applySampledTrack(float[][] samples, float p, PoseStack ps, float[] accum) {
+        if (samples == null || samples.length == 0) return;
+        float[] v = new float[6];
+        interpolateSampledTrack(samples, p, v);
+        float dx = v[0], dy = v[1], dz = v[2], rx = v[3], ry = v[4], rz = v[5];
+        if (dx != 0.0f || dy != 0.0f || dz != 0.0f) {
+            ps.translate(dx, dy, dz);
+        }
+        if (rz != 0.0f) ps.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(rz));
+        if (ry != 0.0f) ps.mulPose(com.mojang.math.Axis.YP.rotationDegrees(ry));
+        if (rx != 0.0f) ps.mulPose(com.mojang.math.Axis.XP.rotationDegrees(rx));
+        if (accum != null) {
+            accum[0] += dx;
+            accum[1] += dy;
+            accum[2] += dz;
+            accum[3] += rx;
+            accum[4] += ry;
+            accum[5] += rz;
+        }
+    }
+
+    private void applyAkimboOverlays(String boneName, PoseStack ps) {
+        long now = System.currentTimeMillis();
+        boolean isLeftRoot = "akimbo_left_root".equals(boneName) || "j_gun_le".equals(boneName);
+        boolean isRightRoot = "akimbo_right_root".equals(boneName) || "j_gun_ri".equals(boneName);
+        float[] accum = (isLeftRoot || isRightRoot) ? new float[6] : null;
+        boolean anyApplied = false;
+
+        // Smooth morph transform-in overlay (PKP <-> Akimbo)
+        long txStart = com.example.taczmeshloader.api.TmlDynamicState.lastTransformInStartMs;
+        long txDur = com.example.taczmeshloader.api.TmlDynamicState.transformInDurationMs;
+        if (txStart > 0L && txDur > 0L) {
+            long tdt = now - txStart;
+            if (tdt >= 0L && tdt < txDur) {
+                float[][] trTx = transformInTracks.get(boneName);
+                if (trTx != null) {
+                    applySampledTrack(trTx, tdt / (float) txDur, ps, accum);
+                    anyApplied = true;
+                }
+            }
+        }
+
+        // Native per-bone independent reload overlay (left gun)
+        long leftReloadStart = com.example.taczmeshloader.api.TmlDynamicState.lastAkimboLeftReloadStartMs;
+        long leftReloadDur = com.example.taczmeshloader.api.TmlDynamicState.akimboLeftReloadDurationMs;
+        if (leftReloadStart > 0L && leftReloadDur > 0L) {
+            long rdt = now - leftReloadStart;
+            if (rdt >= 0L && rdt < leftReloadDur) {
+                float[][] trL = akimboReloadL.get(boneName);
+                if (trL != null) {
+                    applySampledTrack(trL, rdt / (float) leftReloadDur, ps, accum);
+                    anyApplied = true;
+                } else if (akimboReloadL.isEmpty() && isLeftRoot) {
+                    applyFallbackAkimboReloadDip(rdt / (float) leftReloadDur, true, ps, accum);
+                    anyApplied = true;
+                }
+            }
+        }
+
+        // Native per-bone independent reload overlay (right gun)
+        long rightReloadStart = com.example.taczmeshloader.api.TmlDynamicState.lastAkimboRightReloadStartMs;
+        long rightReloadDur = com.example.taczmeshloader.api.TmlDynamicState.akimboRightReloadDurationMs;
+        if (rightReloadStart > 0L && rightReloadDur > 0L) {
+            long rdt = now - rightReloadStart;
+            if (rdt >= 0L && rdt < rightReloadDur) {
+                float[][] trR = akimboReloadR.get(boneName);
+                if (trR != null) {
+                    applySampledTrack(trR, rdt / (float) rightReloadDur, ps, accum);
+                    anyApplied = true;
+                } else if (akimboReloadR.isEmpty() && isRightRoot) {
+                    applyFallbackAkimboReloadDip(rdt / (float) rightReloadDur, false, ps, accum);
+                    anyApplied = true;
+                }
+            }
+        }
+
+        // Independent side fire recoil (snappy 150ms for rapid-click dumping)
+        if (isLeftRoot || isRightRoot) {
+            long fireMs = isLeftRoot
+                    ? com.example.taczmeshloader.api.TmlDynamicState.lastAkimboLeftFireMs
+                    : com.example.taczmeshloader.api.TmlDynamicState.lastAkimboRightFireMs;
+            if (fireMs > 0L) {
+                long dt = now - fireMs;
+                if (dt >= 0L && dt < 150L) {
+                    float t = dt / 150.0f;
+                    float kick = (float) (Math.sin(Math.min(1.0f, t * 4.5f) * (Math.PI * 0.5)) * Math.pow(1.0f - t, 1.8));
+                    float dz = 0.14f * kick;
+                    float rx = 16.0f * kick;
+                    ps.translate(0.0f, 0.0f, dz);
+                    ps.mulPose(com.mojang.math.Axis.XP.rotationDegrees(rx));
+                    accum[2] += dz;
+                    accum[3] += rx;
+                    anyApplied = true;
+                }
+            }
+            if (anyApplied) {
+                com.example.taczmeshloader.api.TmlDynamicState.setAkimboArmOverlay(
+                        isLeftRoot, accum[0], accum[1], accum[2], accum[3], accum[4], accum[5]);
+            } else {
+                com.example.taczmeshloader.api.TmlDynamicState.clearAkimboArmOverlay(isLeftRoot);
+            }
+        }
+    }
+
+    private static void applyFallbackAkimboReloadDip(float p, boolean isLeft, PoseStack ps, float[] accum) {
+        float dip;
+        if (p < 0.22f) {
+            dip = p / 0.22f;
+        } else if (p < 0.78f) {
+            dip = 1.0f;
+        } else {
+            float t = (p - 0.78f) / 0.22f;
+            dip = 1.0f - t * t;
+        }
+        float sideSign = isLeft ? -1.0f : 1.0f;
+        float dy = -0.24f * dip;
+        float dz = 0.08f * dip;
+        float rx = -32.0f * dip;
+        float rz = 28.0f * dip * sideSign;
+        ps.translate(0.0f, dy, dz);
+        ps.mulPose(com.mojang.math.Axis.XP.rotationDegrees(rx));
+        ps.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(rz));
+        if (accum != null) {
+            accum[1] += dy;
+            accum[2] += dz;
+            accum[3] += rx;
+            accum[5] += rz;
+        }
     }
 
     /** 指定ボーン配下を通常描画から除外する（additional_magazine アニメーション中に使用） */

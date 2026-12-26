@@ -2,38 +2,46 @@ modLoader="javafml"
 loaderVersion="[4,)"
 license="GPL-3.0-only"
 
-[[dependencies.taczmeshloader]]
+[[dependencies.nan_codol_engine]]
 modId="neoforge"
 type="required"
 versionRange="[21.1,)"
 ordering="NONE"
 side="BOTH"
 
-[[dependencies.taczmeshloader]]
+[[dependencies.nan_codol_engine]]
 modId="minecraft"
 type="required"
 versionRange="[1.21.1,1.22)"
 ordering="NONE"
 side="BOTH"
 
-[[dependencies.taczmeshloader]]
+[[dependencies.nan_codol_engine]]
 modId="tacz"
 type="required"
 versionRange="[1.2.0,)"
 ordering="AFTER"
 side="CLIENT"
 
-[[mods]]
+[[dependencies.nan_codol_engine]]
 modId="taczmeshloader"
-version="0.3.0"
-authors = "VellEagle"
-displayName="TacZ Mesh Loader"
-displayURL = "https://www.curseforge.com/minecraft/mc-mods/tacz-mesh-loader"
-logoFile = "tmllogo.png"
-description='''This mod allows TacZ to load mesh geometry created with the Meshy plugin.'''
+type="incompatible"
+reason="[NCE] Nan's CODOL Engine is a modified GPL-3.0 fork of TacZ Mesh Loader and replaces it directly."
+ordering="NONE"
+side="CLIENT"
+
+[[mods]]
+modId="nan_codol_engine"
+version="1.0.5"
+authors = "Nan (Fork & Engine Extensions), VellEagle (Original TacZ Mesh Loader)"
+displayName="[NCE] Nan's CODOL Engine"
+displayURL = "https://github.com/NAN-Reverie/NansCODOLEngine"
+logoFile = "assets/nan_codol_engine/icon.png"
+description='''[NCE] Nan's CODOL Engine — a GPL-3.0 fork & engine extension of TacZ Mesh Loader (by VellEagle).
+Adds a built-in slim NAN PBR lighting engine with 6-direction Ambient Cube (/ncenginelight), 2-segment elbow-jointed arms, gunpack-driven holographic kill counters, soft-additive Fresnel & procedural GLSL shaders, dynamic FX anchor hooks, TSO/2D scope compat, and LOD rendering for high-precision TaCZ mesh weapons.'''
 
 [[mixins]]
-config = "taczmeshloader.mixins.json"
+config = "nan_codol_engine.mixins.json"
 
-[modproperties.taczmeshloader]
-catalogueImageIcon = "assets/taczmeshloader/icon.png"
+[modproperties.nan_codol_engine]
+catalogueImageIcon = "assets/nan_codol_engine/icon.png"

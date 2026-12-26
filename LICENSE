@@ -1,0 +1,41 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+Everyone is permitted to copy and distribute verbatim copies
+of this license document, but changing it is not allowed.
+
+This program ([NCE] Nan's CODOL Engine) is free software: you can redistribute
+it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+Original Work Attribution:
+  Project: TacZ Mesh Loader
+  Author:  VellEagle
+  GitHub:  https://github.com/VellEagle/TacZMeshLoader
+  URL:     https://www.curseforge.com/minecraft/mc-mods/tacz-mesh-loader
+  License: GNU General Public License v3.0 (GPL-3.0-only)
+
+Derivative Work:
+  Project: [NCE] Nan's CODOL Engine (modId: nan_codol_engine)
+  Author:  Nan
+  Modifications:
+    - Built-in slim NAN PBR lighting engine with 6-direction Ambient Cube (nce_nan_light, NceLightRenderType, NceSceneLightProbe)
+    - 2-segment elbow-jointed first-person arms (JointedArmRenderer)
+    - Gunpack-driven holographic kill counter projection & procedural fallback (KillCounterRenderer)
+    - Soft-additive Fresnel glow shader (tml_soft_additive) & true SRC_ALPHA,ONE blend state
+    - Procedural GLSL electric arc shader & weapon FX engine (tml_tesla_arc, TeslaArcRenderer, NceWeaponFxEngine)
+    - Dynamic FX anchor registry & runtime state API (TmlFxAnchorRegistry, TmlDynamicState)
+    - Optional soft reflection bridge to LumenFX (LumenFxBridge)
+    - TSO/2D scope compatibility, per-gun Accelerated Rendering opt-out & LOD model switching support
+    - Rebranded as [NCE] Nan's CODOL Engine (v1.0.0)

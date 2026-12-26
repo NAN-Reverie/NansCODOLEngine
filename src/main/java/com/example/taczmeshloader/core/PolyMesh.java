@@ -67,6 +67,26 @@ public class PolyMesh {
     private final float[] bakedU, bakedV;
     private final int vertexCount;
 
+    // ---- CODOL 特效扩展属性 (render_mode / scroll_uv / uv_rect / pulse / halo / overlay_layer / fresnel_fade / base_alpha) ----
+    private final boolean additiveMode;
+    private final boolean fresnelFade;
+    private final float baseAlpha;
+    private final float scrollU, scrollV;
+    private final boolean hasUvRect;
+    private final float rectU0, rectV0, rectDU, rectDV;
+    private final float pulseSpeed, pulseMinAlpha, pulseMaxAlpha;
+    private final float haloExpand, haloAlpha;
+    private final boolean hasOverlayLayer;
+    private final float ovScrollU, ovScrollV, ovAlpha;
+    private final boolean ovHasRect;
+    private final float ovRectU0, ovRectV0, ovRectDU, ovRectDV;
+    private static final long START_NANOS = System.nanoTime();
+
+    public boolean isAdditiveMode() { return additiveMode; }
+    public boolean isFresnelFade() { return fresnelFade; }
+    public float getBaseAlpha() { return baseAlpha; }
+    public boolean hasOverlayLayer() { return hasOverlayLayer; }
+
     public PolyMesh(JsonObject meshObj, float texWidth, float texHeight, float[] absPivot) {
         float pivotX = absPivot[0], pivotY = absPivot[1], pivotZ = absPivot[2];
 
@@ -84,6 +104,93 @@ public class PolyMesh {
         this.bakedX  = new float[totalVerts]; this.bakedY  = new float[totalVerts]; this.bakedZ  = new float[totalVerts];
         this.bakedNX = new float[totalVerts]; this.bakedNY = new float[totalVerts]; this.bakedNZ = new float[totalVerts];
         this.bakedU  = new float[totalVerts]; this.bakedV  = new float[totalVerts];
+
+        this.additiveMode = meshObj.has("render_mode") && "additive".equalsIgnoreCase(meshObj.get("render_mode").getAsString());
+        this.fresnelFade = meshObj.has("fresnel_fade") && meshObj.get("fresnel_fade").getAsBoolean();
+        if (meshObj.has("base_alpha")) {
+            float ba = meshObj.get("base_alpha").getAsFloat();
+            this.baseAlpha = Math.max(0.02f, Math.min(1.0f, ba));
+        } else {
+            this.baseAlpha = 1.0f;
+        }
+        if (meshObj.has("scroll_uv")) {
+            JsonArray su = meshObj.getAsJsonArray("scroll_uv");
+            this.scrollU = su.size() > 0 ? su.get(0).getAsFloat() : 0.0f;
+            this.scrollV = su.size() > 1 ? su.get(1).getAsFloat() : 0.0f;
+        } else {
+            this.scrollU = 0.0f;
+            this.scrollV = 0.0f;
+        }
+        if (meshObj.has("uv_rect")) {
+            JsonArray ur = meshObj.getAsJsonArray("uv_rect");
+            if (ur.size() >= 4 && ur.get(2).getAsFloat() > 1e-6f && ur.get(3).getAsFloat() > 1e-6f) {
+                this.hasUvRect = true;
+                this.rectU0 = ur.get(0).getAsFloat();
+                float v0Raw = ur.get(1).getAsFloat();
+                this.rectDU = ur.get(2).getAsFloat();
+                this.rectDV = ur.get(3).getAsFloat();
+                this.rectV0 = FLIP_UV_V ? (1.0f - (v0Raw + this.rectDV)) : v0Raw;
+            } else {
+                this.hasUvRect = false;
+                this.rectU0 = 0; this.rectV0 = 0; this.rectDU = 1; this.rectDV = 1;
+            }
+        } else {
+            this.hasUvRect = false;
+            this.rectU0 = 0; this.rectV0 = 0; this.rectDU = 1; this.rectDV = 1;
+        }
+        if (meshObj.has("pulse")) {
+            JsonArray pu = meshObj.getAsJsonArray("pulse");
+            this.pulseSpeed = pu.size() > 0 ? pu.get(0).getAsFloat() : 0.0f;
+            this.pulseMinAlpha = pu.size() > 1 ? pu.get(1).getAsFloat() : 0.4f;
+            this.pulseMaxAlpha = pu.size() > 2 ? pu.get(2).getAsFloat() : 1.0f;
+        } else {
+            this.pulseSpeed = 0.0f;
+            this.pulseMinAlpha = 1.0f;
+            this.pulseMaxAlpha = 1.0f;
+        }
+        if (meshObj.has("halo")) {
+            JsonArray ha = meshObj.getAsJsonArray("halo");
+            this.haloExpand = ha.size() > 0 ? ha.get(0).getAsFloat() : 0.0f;
+            this.haloAlpha = ha.size() > 1 ? ha.get(1).getAsFloat() : 0.0f;
+        } else {
+            this.haloExpand = 0.0f;
+            this.haloAlpha = 0.0f;
+        }
+        if (meshObj.has("overlay_layer") && meshObj.get("overlay_layer").isJsonObject()) {
+            JsonObject ov = meshObj.getAsJsonObject("overlay_layer");
+            this.hasOverlayLayer = true;
+            if (ov.has("scroll_uv")) {
+                JsonArray osu = ov.getAsJsonArray("scroll_uv");
+                this.ovScrollU = osu.size() > 0 ? osu.get(0).getAsFloat() : 0.0f;
+                this.ovScrollV = osu.size() > 1 ? osu.get(1).getAsFloat() : 0.0f;
+            } else {
+                this.ovScrollU = 0.0f;
+                this.ovScrollV = 0.0f;
+            }
+            this.ovAlpha = ov.has("alpha") ? ov.get("alpha").getAsFloat() : 0.72f;
+            if (ov.has("uv_rect")) {
+                JsonArray our = ov.getAsJsonArray("uv_rect");
+                if (our.size() >= 4 && our.get(2).getAsFloat() > 1e-6f && our.get(3).getAsFloat() > 1e-6f) {
+                    this.ovHasRect = true;
+                    this.ovRectU0 = our.get(0).getAsFloat();
+                    float ovV0Raw = our.get(1).getAsFloat();
+                    this.ovRectDU = our.get(2).getAsFloat();
+                    this.ovRectDV = our.get(3).getAsFloat();
+                    this.ovRectV0 = FLIP_UV_V ? (1.0f - (ovV0Raw + this.ovRectDV)) : ovV0Raw;
+                } else {
+                    this.ovHasRect = false;
+                    this.ovRectU0 = 0; this.ovRectV0 = 0; this.ovRectDU = 1; this.ovRectDV = 1;
+                }
+            } else {
+                this.ovHasRect = false;
+                this.ovRectU0 = 0; this.ovRectV0 = 0; this.ovRectDU = 1; this.ovRectDV = 1;
+            }
+        } else {
+            this.hasOverlayLayer = false;
+            this.ovScrollU = 0.0f; this.ovScrollV = 0.0f; this.ovAlpha = 0.0f;
+            this.ovHasRect = false;
+            this.ovRectU0 = 0; this.ovRectV0 = 0; this.ovRectDU = 1; this.ovRectDV = 1;
+        }
 
         // 【面の向きの自動判定】頂点の並び順から計算した面の向き（外積）が、外向きか内向きかは、
         // モデル（書き出し方）によって逆になることがある。TML は「外積は内向き」という前提で
@@ -151,9 +258,28 @@ public class PolyMesh {
                 bakedY[vIdx] = (FLIP_MODEL_Y ? -(pos[1]-pivotY) : (pos[1]-pivotY)) / 16.0f;
                 bakedZ[vIdx] = (pos[2]-pivotZ) / 16.0f;
                 if (FORCE_FLAT_SHADING) {
-                    bakedNX[vIdx] = FLIP_MODEL_X ? -faceNx : faceNx;
-                    bakedNY[vIdx] = FLIP_MODEL_Y ? -faceNy : faceNy;
-                    bakedNZ[vIdx] = faceNz;
+                    float fnx = FLIP_MODEL_X ? -faceNx : faceNx;
+                    float fny = FLIP_MODEL_Y ? -faceNy : faceNy;
+                    float fnz = faceNz;
+                    if (normals.length > 0 && vi[1] >= 0 && vi[1] < normals.length) {
+                        float[] n = normals[vi[1]];
+                        float snx = FLIP_MODEL_X ? -n[0] : n[0];
+                        float sny = FLIP_MODEL_Y ? -n[1] : n[1];
+                        float snz = n[2];
+                        float len2 = snx * snx + sny * sny + snz * snz;
+                        if (len2 > 1.0e-8f) {
+                            float inv = (float) (1.0 / Math.sqrt(len2));
+                            snx *= inv; sny *= inv; snz *= inv;
+                            if (snx * fnx + sny * fny + snz * fnz < 0.0f) {
+                                snx = -snx; sny = -sny; snz = -snz;
+                            }
+                            bakedNX[vIdx] = snx; bakedNY[vIdx] = sny; bakedNZ[vIdx] = snz;
+                        } else {
+                            bakedNX[vIdx] = fnx; bakedNY[vIdx] = fny; bakedNZ[vIdx] = fnz;
+                        }
+                    } else {
+                        bakedNX[vIdx] = fnx; bakedNY[vIdx] = fny; bakedNZ[vIdx] = fnz;
+                    }
                 } else {
                     float[] n = normals[vi[1]];
                     bakedNX[vIdx] = FLIP_MODEL_X ? -n[0] : n[0]; bakedNY[vIdx] = FLIP_MODEL_Y ? -n[1] : n[1]; bakedNZ[vIdx] = n[2];
@@ -289,20 +415,418 @@ public class PolyMesh {
         }
     }
 
+    private float[] lodPackedCache = null;
+    private int lodVertexCount = -1;
+    private static boolean renderLowPolyLod = false;
+
+    public static void setRenderLowPolyLod(boolean lod) {
+        renderLowPolyLod = lod;
+    }
+
+    private void ensureLodBuilt() {
+        if (lodVertexCount >= 0) return;
+        final float[] p = packed();
+        final int quadCount = vertexCount / 4;
+        if (quadCount <= 64) {
+            lodPackedCache = p;
+            lodVertexCount = vertexCount;
+            return;
+        }
+
+        // Compute mesh AABB and per-quad normalized average normal
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+        for (int i = 0; i < vertexCount; i++) {
+            int o = i * STRIDE;
+            float x = p[o], y = p[o + 1], z = p[o + 2];
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+            if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+        }
+        float dxBox = maxX - minX, dyBox = maxY - minY, dzBox = maxZ - minZ;
+        float diag = (float) Math.sqrt(dxBox * dxBox + dyBox * dyBox + dzBox * dzBox);
+        if (diag < 1.0e-5f) {
+            lodPackedCache = p;
+            lodVertexCount = vertexCount;
+            return;
+        }
+
+        final float[] qnx = new float[quadCount];
+        final float[] qny = new float[quadCount];
+        final float[] qnz = new float[quadCount];
+        for (int q = 0; q < quadCount; q++) {
+            int o0 = (q * 4) * STRIDE;
+            int o1 = o0 + STRIDE;
+            int o2 = o1 + STRIDE;
+            int o3 = o2 + STRIDE;
+            float nx = p[o0 + 5] + p[o1 + 5] + p[o2 + 5] + p[o3 + 5];
+            float ny = p[o0 + 6] + p[o1 + 6] + p[o2 + 6] + p[o3 + 6];
+            float nz = p[o0 + 7] + p[o1 + 7] + p[o2 + 7] + p[o3 + 7];
+            float nLen = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (nLen >= 1.0e-5f) {
+                float inv = 1.0f / nLen;
+                qnx[q] = nx * inv;
+                qny[q] = ny * inv;
+                qnz[q] = nz * inv;
+            }
+            // If nLen < 1e-5f, leave (0,0,0) so it is treated as double-sided and never skipped
+        }
+
+        // 14 exterior orthographic views: 6 cardinal axes (128x128) + 8 octant diagonals (96x96)
+        final float s = (float) (1.0 / Math.sqrt(3.0));
+        final float[][] views = {
+            { 1f,  0f,  0f, 128f}, {-1f,  0f,  0f, 128f},
+            { 0f,  1f,  0f, 128f}, { 0f, -1f,  0f, 128f},
+            { 0f,  0f,  1f, 128f}, { 0f,  0f, -1f, 128f},
+            {  s,   s,   s,  96f}, {  s,   s,  -s,  96f},
+            {  s,  -s,   s,  96f}, {  s,  -s,  -s,  96f},
+            { -s,   s,   s,  96f}, { -s,   s,  -s,  96f},
+            { -s,  -s,   s,  96f}, { -s,  -s,  -s,  96f}
+        };
+
+        final float[] zBuf = new float[128 * 128];
+        final boolean[] visible = new boolean[quadCount];
+        final float[] vu = new float[vertexCount];
+        final float[] vv = new float[vertexCount];
+        final float[] vd = new float[vertexCount];
+        final float eps = Math.max(0.004f, diag * 0.008f);
+
+        for (float[] view : views) {
+            float dx = view[0], dy = view[1], dz = view[2];
+            int res = (int) view[3];
+
+            // Orthonormal basis (U, V, D)
+            float hx = (Math.abs(dy) < 0.9f) ? 0f : 1f;
+            float hy = (Math.abs(dy) < 0.9f) ? 1f : 0f;
+            float hz = 0f;
+            float ux = hy * dz - hz * dy;
+            float uy = hz * dx - hx * dz;
+            float uz = hx * dy - hy * dx;
+            float uLen = (float) Math.sqrt(ux * ux + uy * uy + uz * uz);
+            if (uLen < 1.0e-6f) continue;
+            ux /= uLen; uy /= uLen; uz /= uLen;
+
+            float vx = dy * uz - dz * uy;
+            float vy = dz * ux - dx * uz;
+            float vz = dx * uy - dy * ux;
+
+            float minU = Float.MAX_VALUE, maxU = -Float.MAX_VALUE;
+            float minV = Float.MAX_VALUE, maxV = -Float.MAX_VALUE;
+            for (int i = 0; i < vertexCount; i++) {
+                int o = i * STRIDE;
+                float x = p[o], y = p[o + 1], z = p[o + 2];
+                float pu = x * ux + y * uy + z * uz;
+                float pv = x * vx + y * vy + z * vz;
+                float pd = x * dx + y * dy + z * dz;
+                vu[i] = pu;
+                vv[i] = pv;
+                vd[i] = pd;
+                if (pu < minU) minU = pu; if (pu > maxU) maxU = pu;
+                if (pv < minV) minV = pv; if (pv > maxV) maxV = pv;
+            }
+
+            float scaleU = (res - 3) / Math.max(maxU - minU, 1.0e-4f);
+            float scaleV = (res - 3) / Math.max(maxV - minV, 1.0e-4f);
+            for (int i = 0; i < vertexCount; i++) {
+                vu[i] = 1.0f + (vu[i] - minU) * scaleU;
+                vv[i] = 1.0f + (vv[i] - minV) * scaleV;
+            }
+
+            int bufLen = res * res;
+            java.util.Arrays.fill(zBuf, 0, bufLen, -Float.MAX_VALUE);
+
+            // Pass 1: Depth prepass
+            for (int q = 0; q < quadCount; q++) {
+                float nd = qnx[q] * dx + qny[q] * dy + qnz[q] * dz;
+                if (nd < -0.15f) continue;
+                int v0 = q * 4;
+                rasterizeTriDepth(zBuf, res, vu, vv, vd, v0, v0 + 1, v0 + 2);
+                rasterizeTriDepth(zBuf, res, vu, vv, vd, v0, v0 + 2, v0 + 3);
+            }
+
+            // Pass 2: Outer-shell visibility test
+            for (int q = 0; q < quadCount; q++) {
+                if (visible[q]) continue;
+                float nd = qnx[q] * dx + qny[q] * dy + qnz[q] * dz;
+                if (nd < -0.15f) continue;
+                int v0 = q * 4;
+                if (isTriVisible(zBuf, res, vu, vv, vd, v0, v0 + 1, v0 + 2, eps)
+                        || isTriVisible(zBuf, res, vu, vv, vd, v0, v0 + 2, v0 + 3, eps)) {
+                    visible[q] = true;
+                }
+            }
+        }
+
+        int selCount = 0;
+        for (int q = 0; q < quadCount; q++) {
+            if (visible[q]) selCount++;
+        }
+        if (selCount == 0 || selCount >= quadCount) {
+            lodPackedCache = p;
+            lodVertexCount = vertexCount;
+            return;
+        }
+
+        int quadStride = 4 * STRIDE;
+        float[] lod = new float[selCount * quadStride];
+        int outIdx = 0;
+        for (int q = 0; q < quadCount; q++) {
+            if (visible[q]) {
+                System.arraycopy(p, q * quadStride, lod, outIdx * quadStride, quadStride);
+                outIdx++;
+            }
+        }
+        lodPackedCache = lod;
+        lodVertexCount = selCount * 4;
+    }
+
+    private static void stampDepth(float[] zBuf, int res, float u, float v, float z) {
+        int ix = Math.max(0, Math.min(res - 1, Math.round(u)));
+        int iy = Math.max(0, Math.min(res - 1, Math.round(v)));
+        int idx = iy * res + ix;
+        if (z > zBuf[idx]) {
+            zBuf[idx] = z;
+        }
+    }
+
+    private static boolean testDepth(float[] zBuf, int res, float u, float v, float z, float eps) {
+        int ix = Math.max(0, Math.min(res - 1, Math.round(u)));
+        int iy = Math.max(0, Math.min(res - 1, Math.round(v)));
+        return z >= zBuf[iy * res + ix] - eps;
+    }
+
+    private static void rasterizeTriDepth(float[] zBuf, int res,
+                                          float[] vu, float[] vv, float[] vd,
+                                          int i0, int i1, int i2) {
+        float x0 = vu[i0], y0 = vv[i0], z0 = vd[i0];
+        float x1 = vu[i1], y1 = vv[i1], z1 = vd[i1];
+        float x2 = vu[i2], y2 = vv[i2], z2 = vd[i2];
+
+        stampDepth(zBuf, res, x0, y0, z0);
+        stampDepth(zBuf, res, x1, y1, z1);
+        stampDepth(zBuf, res, x2, y2, z2);
+        stampDepth(zBuf, res, (x0 + x1 + x2) / 3.0f, (y0 + y1 + y2) / 3.0f, (z0 + z1 + z2) / 3.0f);
+
+        float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (Math.abs(area) < 1.0e-4f) return;
+        float invArea = 1.0f / area;
+
+        int minIx = Math.max(0, (int) Math.floor(Math.min(x0, Math.min(x1, x2))));
+        int maxIx = Math.min(res - 1, (int) Math.ceil(Math.max(x0, Math.max(x1, x2))));
+        int minIy = Math.max(0, (int) Math.floor(Math.min(y0, Math.min(y1, y2))));
+        int maxIy = Math.min(res - 1, (int) Math.ceil(Math.max(y0, Math.max(y1, y2))));
+
+        for (int iy = minIy; iy <= maxIy; iy++) {
+            float py = iy + 0.5f;
+            int rowOff = iy * res;
+            for (int ix = minIx; ix <= maxIx; ix++) {
+                float px = ix + 0.5f;
+                float w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) * invArea;
+                float w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) * invArea;
+                float w2 = 1.0f - w0 - w1;
+                if (w0 >= -0.02f && w1 >= -0.02f && w2 >= -0.02f) {
+                    float z = w0 * z0 + w1 * z1 + w2 * z2;
+                    int idx = rowOff + ix;
+                    if (z > zBuf[idx]) {
+                        zBuf[idx] = z;
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean isTriVisible(float[] zBuf, int res,
+                                        float[] vu, float[] vv, float[] vd,
+                                        int i0, int i1, int i2, float eps) {
+        float x0 = vu[i0], y0 = vv[i0], z0 = vd[i0];
+        float x1 = vu[i1], y1 = vv[i1], z1 = vd[i1];
+        float x2 = vu[i2], y2 = vv[i2], z2 = vd[i2];
+
+        if (testDepth(zBuf, res, x0, y0, z0, eps)) return true;
+        if (testDepth(zBuf, res, x1, y1, z1, eps)) return true;
+        if (testDepth(zBuf, res, x2, y2, z2, eps)) return true;
+        if (testDepth(zBuf, res, (x0 + x1 + x2) / 3.0f, (y0 + y1 + y2) / 3.0f, (z0 + z1 + z2) / 3.0f, eps)) return true;
+
+        float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (Math.abs(area) < 1.0e-4f) return false;
+        float invArea = 1.0f / area;
+
+        int minIx = Math.max(0, (int) Math.floor(Math.min(x0, Math.min(x1, x2))));
+        int maxIx = Math.min(res - 1, (int) Math.ceil(Math.max(x0, Math.max(x1, x2))));
+        int minIy = Math.max(0, (int) Math.floor(Math.min(y0, Math.min(y1, y2))));
+        int maxIy = Math.min(res - 1, (int) Math.ceil(Math.max(y0, Math.max(y1, y2))));
+
+        for (int iy = minIy; iy <= maxIy; iy++) {
+            float py = iy + 0.5f;
+            int rowOff = iy * res;
+            for (int ix = minIx; ix <= maxIx; ix++) {
+                float px = ix + 0.5f;
+                float w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) * invArea;
+                float w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) * invArea;
+                float w2 = 1.0f - w0 - w1;
+                if (w0 >= -0.02f && w1 >= -0.02f && w2 >= -0.02f) {
+                    float z = w0 * z0 + w1 * z1 + w2 * z2;
+                    if (z >= zBuf[rowOff + ix] - eps) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     public void compileConsumer(PoseStack.Pose pose, VertexConsumer consumer,
                                 int lightmap, int overlay,
                                 float red, float green, float blue, float alpha) {
+        compileConsumer(pose, consumer, lightmap, overlay, red, green, blue, alpha, renderLowPolyLod);
+    }
+
+    public void compileConsumer(PoseStack.Pose pose, VertexConsumer consumer,
+                                int lightmap, int overlay,
+                                float red, float green, float blue, float alpha, boolean useLod) {
         if (vertexCount == 0) return;
-        // 【高速化】行列を 1 回だけ取り出し、頂点ごとの new（メモリ確保）と
-        // 細かいメソッド呼び出しの連鎖を無くした高速版（結果は従来と同じ）。
         loadMatrices(pose);
-        final float[] p = packed();
-        com.example.taczmeshloader.render.RenderStats.cpuVertices[com.example.taczmeshloader.render.RenderStats.pass()] += vertexCount;
-        final int color = ((int) (alpha * 255.0f) << 24) | ((int) (red * 255.0f) << 16)
-                | ((int) (green * 255.0f) << 8) | (int) (blue * 255.0f);
-        for (int i = 0; i < vertexCount; i++) {
-            emitFast(consumer, p, i, lightmap, overlay, color);
+        final float[] p;
+        final int vCount;
+        if (useLod) {
+            ensureLodBuilt();
+            p = lodPackedCache;
+            vCount = lodVertexCount;
+        } else {
+            p = packed();
+            vCount = vertexCount;
         }
+        com.example.taczmeshloader.render.RenderStats.cpuVertices[com.example.taczmeshloader.render.RenderStats.pass()] += vCount;
+        float effRed = red;
+        float effGreen = green;
+        float effBlue = blue;
+        float effAlpha = alpha;
+        if (additiveMode) {
+            effRed = Math.min(1.0f, red * com.example.taczmeshloader.api.TmlDynamicState.getTintR());
+            effGreen = Math.min(1.0f, green * com.example.taczmeshloader.api.TmlDynamicState.getTintG());
+            effBlue = Math.min(1.0f, blue * com.example.taczmeshloader.api.TmlDynamicState.getTintB());
+            effAlpha = Math.min(1.0f, alpha * this.baseAlpha * com.example.taczmeshloader.api.TmlDynamicState.getGlowBoost());
+        }
+        if (pulseSpeed > 0.0f) {
+            double sec = (System.nanoTime() - START_NANOS) * 1.0e-9;
+            float wave = (float) (0.5 + 0.5 * Math.sin(sec * pulseSpeed * Math.PI * 2.0));
+            effAlpha *= (pulseMinAlpha + (pulseMaxAlpha - pulseMinAlpha) * wave);
+        }
+        final int color = ((int) (effAlpha * 255.0f) << 24) | ((int) (effRed * 255.0f) << 16)
+                | ((int) (effGreen * 255.0f) << 8) | (int) (effBlue * 255.0f);
+        float sec = additiveMode
+                ? com.example.taczmeshloader.api.TmlDynamicState.getScrollTime()
+                : (float) ((System.nanoTime() - START_NANOS) * 1.0e-9);
+        float duOff = sec * scrollU;
+        float dvOff = sec * scrollV;
+        if (scrollU != 0.0f || scrollV != 0.0f) {
+            for (int i = 0; i < vCount; i++) {
+                emitFastScrolled(consumer, p, i, lightmap, overlay, color, duOff, dvOff, hasUvRect, rectU0, rectV0, rectDU, rectDV);
+            }
+        } else {
+            for (int i = 0; i < vCount; i++) {
+                emitFast(consumer, p, i, lightmap, overlay, color);
+            }
+        }
+        if (!useLod && additiveMode && haloExpand > 1.0e-5f && haloAlpha > 1.0e-4f) {
+            float hA = Math.min(1.0f, effAlpha * haloAlpha);
+            int hCol = ((int) (hA * 255.0f) << 24) | ((int) (effRed * 255.0f) << 16)
+                    | ((int) (effGreen * 255.0f) << 8) | (int) (effBlue * 255.0f);
+            float expBlock = haloExpand / 16.0f;
+            for (int i = 0; i < vCount; i++) {
+                emitFastHalo(consumer, p, i, lightmap, overlay, hCol, expBlock, duOff, dvOff);
+            }
+        }
+    }
+
+    public void compileOverlayConsumer(PoseStack.Pose pose, VertexConsumer consumer,
+                                       int lightmap, int overlay) {
+        compileOverlayConsumer(pose, consumer, lightmap, overlay, renderLowPolyLod);
+    }
+
+    public void compileOverlayConsumer(PoseStack.Pose pose, VertexConsumer consumer,
+                                       int lightmap, int overlay, boolean useLod) {
+        if (!hasOverlayLayer || vertexCount == 0) return;
+        loadMatrices(pose);
+        final float[] p;
+        final int vCount;
+        if (useLod) {
+            ensureLodBuilt();
+            p = lodPackedCache;
+            vCount = lodVertexCount;
+        } else {
+            p = packed();
+            vCount = vertexCount;
+        }
+        float sec = com.example.taczmeshloader.api.TmlDynamicState.getScrollTime();
+        float duOff = sec * ovScrollU;
+        float dvOff = sec * ovScrollV;
+        int col = ((int) (Math.min(1.0f, ovAlpha) * 255.0f) << 24) | 0x00FFFFFF;
+        for (int i = 0; i < vCount; i++) {
+            emitFastScrolled(consumer, p, i, lightmap, overlay, col, duOff, dvOff,
+                    ovHasRect, ovRectU0, ovRectV0, ovRectDU, ovRectDV);
+        }
+    }
+
+    private void emitFastHalo(VertexConsumer c, float[] p, int i, int light, int overlay, int color,
+                              float expandBlock, float duOff, float dvOff) {
+        final float[] t = mat;
+        final int o = i * STRIDE;
+        final float nx = p[o + 5], ny = p[o + 6], nz = p[o + 7];
+        final float x = p[o] + nx * expandBlock, y = p[o + 1] + ny * expandBlock, z = p[o + 2] + nz * expandBlock;
+        float tnx = t[12] * nx + t[15] * ny + t[18] * nz;
+        float tny = t[13] * nx + t[16] * ny + t[19] * nz;
+        float tnz = t[14] * nx + t[17] * ny + t[20] * nz;
+        float len2 = tnx * tnx + tny * tny + tnz * tnz;
+        if (len2 > 1.0e-12f && Math.abs(len2 - 1.0f) > 1.0e-5f) {
+            float inv = (float) (1.0 / Math.sqrt(len2));
+            tnx *= inv; tny *= inv; tnz *= inv;
+        }
+        float u = p[o + 3], v = p[o + 4];
+        if (scrollU != 0.0f || scrollV != 0.0f) {
+            if (hasUvRect) {
+                u = rectU0 + ((u - rectU0 + duOff * rectDU) % rectDU + rectDU) % rectDU;
+                v = rectV0 + ((v - rectV0 + dvOff * rectDV) % rectDV + rectDV) % rectDV;
+            } else {
+                u += duOff;
+                v += dvOff;
+            }
+        }
+        c.addVertex(t[0] * x + t[3] * y + t[6] * z + t[9],
+                    t[1] * x + t[4] * y + t[7] * z + t[10],
+                    t[2] * x + t[5] * y + t[8] * z + t[11],
+                    color, u, v, overlay, light, tnx, tny, tnz);
+    }
+
+    private void emitFastScrolled(VertexConsumer c, float[] p, int i, int light, int overlay, int color,
+                                  float duOff, float dvOff, boolean useRect, float rU0, float rV0, float rDU, float rDV) {
+        final float[] t = mat;
+        final int o = i * STRIDE;
+        final float x = p[o], y = p[o + 1], z = p[o + 2];
+        final float nx = p[o + 5], ny = p[o + 6], nz = p[o + 7];
+        float tnx = t[12] * nx + t[15] * ny + t[18] * nz;
+        float tny = t[13] * nx + t[16] * ny + t[19] * nz;
+        float tnz = t[14] * nx + t[17] * ny + t[20] * nz;
+        float len2 = tnx * tnx + tny * tny + tnz * tnz;
+        if (len2 > 1.0e-12f && Math.abs(len2 - 1.0f) > 1.0e-5f) {
+            float inv = (float) (1.0 / Math.sqrt(len2));
+            tnx *= inv; tny *= inv; tnz *= inv;
+        }
+        float u = p[o + 3];
+        float v = p[o + 4];
+        if (useRect) {
+            float relU = ((u - rU0 + duOff * rDU) % rDU + rDU) % rDU;
+            float relV = ((v - rV0 + dvOff * rDV) % rDV + rDV) % rDV;
+            u = rU0 + relU;
+            v = rV0 + relV;
+        } else {
+            u += duOff;
+            v += dvOff;
+        }
+        c.addVertex(t[0] * x + t[3] * y + t[6] * z + t[9],
+                    t[1] * x + t[4] * y + t[7] * z + t[10],
+                    t[2] * x + t[5] * y + t[8] * z + t[11],
+                    color, u, v, overlay, light, tnx, tny, tnz);
     }
 
     /**

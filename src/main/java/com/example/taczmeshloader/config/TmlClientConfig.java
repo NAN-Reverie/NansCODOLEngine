@@ -28,15 +28,20 @@ public final class TmlClientConfig {
         OFF
     }
 
-    private static final Logger LOGGER = LogManager.getLogger("TacZMeshLoader");
-    private static final Path FILE = Paths.get("config", "taczmeshloader-client.properties");
+    private static final Logger LOGGER = LogManager.getLogger("NCE");
+    private static final Path FILE = Paths.get("config", "nan_codol_engine-client.properties");
 
     // ---- 標準値（Forge 1.20.1 版と同じ。シェーダー使用時も AR で描き、メッシュの影は描かない） ----
     private static volatile ArMode arMode = ArMode.MESH;
     private static volatile ArMode arModeWithShaders = ArMode.MESH;
     private static volatile boolean arForScopes = false;
     private static volatile boolean renderMeshShadows = false;
-    private static volatile boolean debugStats = true;
+    private static volatile boolean debugStats = false;
+    private static volatile boolean nceLightEnabled = true;
+    private static volatile boolean nceLightNormal = true;
+    private static volatile boolean nceLightSpec = true;
+    private static volatile boolean nceLightFlow = true;
+    private static volatile boolean nceLightCube = true;
 
     private static long lastCheck = 0L;
     private static long lastModified = Long.MIN_VALUE;
@@ -67,18 +72,24 @@ public final class TmlClientConfig {
             arModeWithShaders = parseMode(p.getProperty("arModeWithShaders"), ArMode.MESH);
             arForScopes = parseBool(p.getProperty("arForScopes"), false);
             renderMeshShadows = parseBool(p.getProperty("renderMeshShadows"), false);
-            debugStats = parseBool(p.getProperty("debugStats"), true);
-            LOGGER.info("[TacZMeshLoader] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={}",
-                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats);
+            debugStats = parseBool(p.getProperty("debugStats"), false);
+            nceLightEnabled = parseBool(p.getProperty("nceLightEnabled"), true);
+            nceLightNormal = parseBool(p.getProperty("nceLightNormal"), true);
+            nceLightSpec = parseBool(p.getProperty("nceLightSpec"), true);
+            nceLightFlow = parseBool(p.getProperty("nceLightFlow"), true);
+            nceLightCube = parseBool(p.getProperty("nceLightCube"), true);
+            LOGGER.info("[NCE] Config loaded: arMode={} arModeWithShaders={} arForScopes={} renderMeshShadows={} debugStats={} nceLight={} (n={} s={} f={} cube={})",
+                    arMode, arModeWithShaders, arForScopes, renderMeshShadows, debugStats,
+                    nceLightEnabled, nceLightNormal, nceLightSpec, nceLightFlow, nceLightCube);
         } catch (Throwable t) {
-            LOGGER.warn("[TacZMeshLoader] Failed to read {}: {}", FILE, t.toString());
+            LOGGER.warn("[NCE] Failed to read {}: {}", FILE, t.toString());
         }
     }
 
     private static void writeDefaults() throws Exception {
         Files.createDirectories(FILE.getParent());
         String text = String.join("\n",
-                "# TacZ Mesh Loader client settings. Changes are applied while the game is running.",
+                "# [NCE] Nan's CODOL Engine client settings. Changes are applied while the game is running.",
                 "#",
                 "# How mesh guns are drawn when Accelerated Rendering is installed (no shader pack).",
                 "# MESH = cache the mesh in AR (fastest), OFF = do not use AR for mesh guns (old behavior).",
@@ -91,7 +102,13 @@ public final class TmlClientConfig {
                 "# Whether mesh parts cast shadows while a shader pack is active.",
                 "renderMeshShadows=false",
                 "# Write rendering statistics of mesh guns to latest.log every 5 seconds.",
-                "debugStats=true",
+                "debugStats=false",
+                "# Built-in slim NAN PBR lighting engine for mesh guns (auto-disabled when Iris/Oculus shader pack is active).",
+                "nceLightEnabled=true",
+                "nceLightNormal=true",
+                "nceLightSpec=true",
+                "nceLightFlow=true",
+                "nceLightCube=true",
                 "");
         try (Writer w = Files.newBufferedWriter(FILE, StandardCharsets.UTF_8)) {
             w.write(text);
@@ -134,6 +151,59 @@ public final class TmlClientConfig {
         return debugStats;
     }
 
+    public static boolean isNceLightEnabled() {
+        refresh();
+        return nceLightEnabled;
+    }
+
+    public static void setNceLightEnabled(boolean enabled) {
+        nceLightEnabled = enabled;
+    }
+
+    public static boolean isNceLightNormalEnabled() {
+        refresh();
+        return nceLightNormal;
+    }
+
+    public static void setNceLightNormalEnabled(boolean enabled) {
+        nceLightNormal = enabled;
+    }
+
+    public static boolean isNceLightSpecEnabled() {
+        refresh();
+        return nceLightSpec;
+    }
+
+    public static void setNceLightSpecEnabled(boolean enabled) {
+        nceLightSpec = enabled;
+    }
+
+    public static boolean isNceLightFlowEnabled() {
+        refresh();
+        return nceLightFlow;
+    }
+
+    public static void setNceLightFlowEnabled(boolean enabled) {
+        nceLightFlow = enabled;
+    }
+
+    public static boolean isNceLightCubeEnabled() {
+        refresh();
+        return nceLightCube;
+    }
+
+    public static void setNceLightCubeEnabled(boolean enabled) {
+        nceLightCube = enabled;
+    }
+
+    public static String formatNceLightStatus() {
+        return "§eNCE光照=" + (nceLightEnabled ? "§a开" : "§c关")
+                + " §7| " + (nceLightNormal ? "§a法线=开" : "§c法线=关")
+                + " §7| " + (nceLightSpec ? "§a高光图=开" : "§c高光图=关")
+                + " §7| " + (nceLightFlow ? "§a流光=开" : "§c流光=关")
+                + " §7| " + (nceLightCube ? "§a六向环境光=开" : "§c六向环境光=关");
+    }
+
     /** 今の状況（シェーダーの有無）に応じた AR の描き方 */
     public static ArMode currentArMode() {
         refresh();
@@ -147,7 +217,7 @@ public final class TmlClientConfig {
         if (mode != lastLogged || lastShader == null || lastShader != shader) {
             lastLogged = mode;
             lastShader = shader;
-            LOGGER.info("[TacZMeshLoader] AR mode = {} (shader pack active = {})", mode, shader);
+            LOGGER.info("[NCE] AR mode = {} (shader pack active = {})", mode, shader);
         }
         return mode;
     }

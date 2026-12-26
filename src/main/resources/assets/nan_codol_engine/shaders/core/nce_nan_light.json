@@ -1,0 +1,58 @@
+{
+  "blend": {
+    "func": "add",
+    "srcrgb": "srcalpha",
+    "dstrgb": "1-srcalpha"
+  },
+  "vertex": "nan_codol_engine:nce_nan_light",
+  "fragment": "nan_codol_engine:nce_nan_light",
+  "attributes": [
+    "Position",
+    "Color",
+    "UV0",
+    "UV1",
+    "UV2",
+    "Normal"
+  ],
+  "samplers": [
+    { "name": "Sampler0" },
+    { "name": "Sampler1" },
+    { "name": "Sampler2" },
+    { "name": "Sampler3" }
+  ],
+  "uniforms": [
+    { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+    { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+    { "name": "ColorModulator", "type": "float", "count": 4, "values": [ 1.0, 1.0, 1.0, 1.0 ] },
+    { "name": "Light0_Direction", "type": "float", "count": 3, "values": [ 0.0, 0.0, 0.0 ] },
+    { "name": "Light1_Direction", "type": "float", "count": 3, "values": [ 0.0, 0.0, 0.0 ] },
+    { "name": "uTime", "type": "float", "count": 1, "values": [ 0.0 ] },
+    { "name": "uYaw", "type": "float", "count": 1, "values": [ 0.0 ] },
+    { "name": "uPitch", "type": "float", "count": 1, "values": [ 0.0 ] },
+    { "name": "uUseNormal", "type": "float", "count": 1, "values": [ 0.0 ] },
+    { "name": "uUseSpec", "type": "float", "count": 1, "values": [ 0.0 ] },
+    { "name": "uHasFlow", "type": "float", "count": 1, "values": [ 0.0 ] },
+    { "name": "uLightPos0", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.04 ] },
+    { "name": "uLightPos1", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.04 ] },
+    { "name": "uLightPos2", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.04 ] },
+    { "name": "uLightPos3", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.04 ] },
+    { "name": "uLightPos4", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.04 ] },
+    { "name": "uLightPos5", "type": "float", "count": 4, "values": [ 0.0, 0.0, 0.0, 0.04 ] },
+    { "name": "uLightCol0", "type": "float", "count": 4, "values": [ 1.0, 0.66, 0.28, 0.0 ] },
+    { "name": "uLightCol1", "type": "float", "count": 4, "values": [ 1.0, 0.66, 0.28, 0.0 ] },
+    { "name": "uLightCol2", "type": "float", "count": 4, "values": [ 1.0, 0.66, 0.28, 0.0 ] },
+    { "name": "uLightCol3", "type": "float", "count": 4, "values": [ 1.0, 0.66, 0.28, 0.0 ] },
+    { "name": "uLightCol4", "type": "float", "count": 4, "values": [ 1.0, 0.66, 0.28, 0.0 ] },
+    { "name": "uLightCol5", "type": "float", "count": 4, "values": [ 1.0, 0.66, 0.28, 0.0 ] },
+    { "name": "uSkyZenith", "type": "float", "count": 3, "values": [ 0.32, 0.50, 0.78 ] },
+    { "name": "uSkyHorizon", "type": "float", "count": 3, "values": [ 0.82, 0.88, 0.96 ] },
+    { "name": "uGroundColor", "type": "float", "count": 4, "values": [ 0.08, 0.08, 0.08, 0.04 ] },
+    { "name": "uUseCube", "type": "float", "count": 1, "values": [ 1.0 ] },
+    { "name": "uProbePosX", "type": "float", "count": 3, "values": [ 0.58, 0.62, 0.68 ] },
+    { "name": "uProbeNegX", "type": "float", "count": 3, "values": [ 0.55, 0.59, 0.65 ] },
+    { "name": "uProbePosY", "type": "float", "count": 3, "values": [ 0.76, 0.82, 0.92 ] },
+    { "name": "uProbeNegY", "type": "float", "count": 3, "values": [ 0.42, 0.42, 0.44 ] },
+    { "name": "uProbePosZ", "type": "float", "count": 3, "values": [ 0.60, 0.62, 0.66 ] },
+    { "name": "uProbeNegZ", "type": "float", "count": 3, "values": [ 0.56, 0.60, 0.66 ] }
+  ]
+}
