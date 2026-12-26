@@ -1,0 +1,24 @@
+[NCE] Nan's CODOL Engine — Attribution Notice
+
+Original Work Attribution:
+  Project: TacZ Mesh Loader
+  Author:  VellEagle
+  GitHub:  https://github.com/VellEagle/TacZMeshLoader
+  URL:     https://www.curseforge.com/minecraft/mc-mods/tacz-mesh-loader
+  License: GNU General Public License v3.0 (GPL-3.0-only)
+
+Derivative Work:
+  Project: [NCE] Nan's CODOL Engine (modId: nan_codol_engine)
+  Author:  Nan
+  GitHub:  https://github.com/NAN-Reverie/NansCODOLEngine
+  License: GNU General Public License v3.0 (GPL-3.0-only)
+
+Modifications:
+  - Built-in slim NAN PBR lighting engine with 6-direction Ambient Cube (nce_nan_light, NceLightRenderType, NceSceneLightProbe)
+  - 2-segment elbow-jointed first-person arms (JointedArmRenderer)
+  - Gunpack-driven holographic kill counter projection & procedural fallback (KillCounterRenderer)
+  - Soft-additive Fresnel glow shader (tml_soft_additive) & true SRC_ALPHA,ONE blend state
+  - Procedural GLSL electric arc shader & weapon FX engine (tml_tesla_arc, TeslaArcRenderer, NceWeaponFxEngine)
+  - Dynamic FX anchor registry & runtime state API (TmlFxAnchorRegistry, TmlDynamicState)
+  - Optional soft reflection bridge to LumenFX (LumenFxBridge)
+  - TSO/2D scope compatibility, per-gun Accelerated Rendering opt-out & LOD model switching support
